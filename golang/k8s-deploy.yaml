@@ -1,0 +1,138 @@
+# 0 Namespace
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: code-runner
+---
+# 1 Redis
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis
+  namespace: code-runner
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: redis }
+  template:
+    metadata:
+      labels: { app: redis }
+    spec:
+      containers:
+      - name: redis
+        image: redis:7-alpine
+        ports: [{ containerPort: 6379 }]
+        resources:
+          requests: { cpu: "50m", memory: "64Mi" }
+          limits:   { cpu: "200m", memory: "256Mi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: code-runner
+spec:
+  ports: [{ port: 6379, targetPort: 6379 }]
+  selector: { app: redis }
+---
+# 2 Gateway
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: code-runner
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: gateway }
+  template:
+    metadata:
+      labels: { app: gateway }
+    spec:
+      containers:
+      - name: gateway
+        image: clsung/golang-gateway:latest
+        ports: [{ containerPort: 8000 }]
+        env:
+          - name: REDIS_URL
+            value: "redis:6379"        
+          - name: LOG_LEVEL
+            value: "info"
+        resources:
+          requests: { cpu: "50m", memory: "64Mi" }
+          limits:   { cpu: "200m", memory: "256Mi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: code-runner
+  namespace: code-runner
+spec:
+  type: ClusterIP          # 若外部存取改成 LoadBalancer / Ingress
+  ports:
+    - port: 8000
+      targetPort: 8000
+  selector: { app: gateway }
+---
+# 3 Worker
+# 3.1 ServiceAccount
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: worker-sa
+  namespace: code-runner
+---
+# 3.2 RBAC
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: worker-pod-runner
+  namespace: code-runner
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "pods/exec", "pods/attach"]
+    verbs: ["create", "get", "delete", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: worker-pod-runner-binding
+  namespace: code-runner
+subjects:
+  - kind: ServiceAccount
+    name: worker-sa
+roleRef:
+  kind: Role
+  name: worker-pod-runner
+  apiGroup: rbac.authorization.k8s.io
+---
+# 3.3 Worker Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: code-runner
+spec:
+  replicas: 1                         # depends
+  selector:
+    matchLabels: { app: worker }
+  template:
+    metadata:
+      labels: { app: worker }
+    spec:
+      serviceAccountName: worker-sa
+      containers:
+      - name: worker
+        image: clsung/golang-worker:latest
+        env:
+          - name: REDIS_URL
+            value: "redis:6379"
+          - name: LOG_LEVEL
+            value: "info"
+        resources:
+          requests: { cpu: "100m", memory: "128Mi" }
+          limits:   { cpu: "500m", memory: "512Mi" }
+        securityContext:
+          allowPrivilegeEscalation: false
+          runAsUser: 10002
+          runAsNonRoot: true

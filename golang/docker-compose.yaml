@@ -1,0 +1,17 @@
+services:
+  redis:
+    image: redis:7-alpine
+  gateway:
+    build:
+      context: .
+      dockerfile: cmd/gateway/Dockerfile
+    ports: ["9487:8000"]
+    depends_on: [redis]
+  worker:
+    build:
+      context: .
+      dockerfile: cmd/worker/Dockerfile
+    depends_on: [redis]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
